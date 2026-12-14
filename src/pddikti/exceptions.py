@@ -46,6 +46,10 @@ class NotFoundError(APIResponseError):
     """Raised when the requested resource or endpoint does not exist."""
 
 
+class UnsupportedError(PDDIKTIError):
+    """Raised when the new upstream website has no equivalent for an endpoint."""
+
+
 class ValidationError(PDDIKTIError):
     """Raised when an argument fails validation."""
 

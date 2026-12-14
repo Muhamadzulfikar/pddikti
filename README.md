@@ -1,17 +1,13 @@
 # pddikti
 
-Klien Python tidak resmi untuk API publik **PDDIKTI** (Kemdiktisaintek), dengan
+Klien Python tidak resmi untuk situs **PDDIKTI** (Kemdiktisaintek), dengan
 penanganan **Cloudflare Turnstile** otomatis.
 
-PDDIKTI melindungi API-nya dengan Turnstile. Situs web menyelesaikannya sekali,
-lalu menukar token di `POST /api/session` menjadi cookie sesi
-(`__Host-pddikti_vs`) yang mengautentikasi request berikutnya. Paket ini
-mengotomasi alur tersebut:
-
-1. Menyelesaikan Turnstile di browser sungguhan (Playwright) **sekali**.
-2. Menyimpan cookie sesi ke cache di disk.
-3. Memakai ulang cookie untuk semua panggilan API (kuota ±600 request).
-4. Menyegarkan sesi otomatis saat kedaluwarsa / kena 401/403/captcha.
+> **Penting (v0.2.0):** PDDIKTI memigrasikan situsnya ke Next.js dan menghapus
+> JSON API lama (`/api/...`). Paket ini sekarang membaca data dari halaman
+> server-rendered situs baru. Sebagian method bisa dipertahankan, sebagian
+> berubah bentuk respons, dan beberapa memang tidak punya padanan lagi.
+> Lihat bagian [Cakupan method](#cakupan-method).
 
 ---
 
@@ -23,7 +19,7 @@ pip install -e '.[login]'   # + Playwright untuk login otomatis
 ```
 
 Jika memakai `[login]`, pastikan Chrome/Chromium tersedia. Login membutuhkan
-browser **headed** (Turnstile sering gagal di mode headless).
+browser **headed** (Turnstile biasanya gagal di mode headless).
 
 Persyaratan: Python >= 3.9, `requests`, `cryptography`.
 
@@ -32,17 +28,23 @@ Persyaratan: Python >= 3.9, `requests`, `cryptography`.
 ## Mulai cepat
 
 ```python
-from pddikti import Client
+from pddikti import Client, PDDIKTIError
 
 with Client() as pdd:
-    hasil = pdd.search_mahasiswa("budi")
-    for m in hasil["data"][:3]:
-        print(m["nama"], "-", m["nama_pt"])
+    dosen = pdd.search_dosen("budi")["data"]
+    if dosen:
+        d = dosen[0]
+        print(d["nama"], "-", d.get("nama_pt") or "-")
 
-    detail = pdd.get_detail_mhs(hasil["data"][0]["id"])
-    print(detail["data"]["nama_pt"])
+        teaching = pdd.get_dosen_teaching_history(d["id"])["data"]
+        for group in teaching:
+            print(group["semester"], len(group["rows"]), "kelas")
 
-    print("Mahasiswa aktif:", pdd.get_mahasiswa_count_active()["data"])
+    mhs = pdd.search_mahasiswa("budi")["data"]
+    for item in mhs[:3]:
+        print(item["nama"], "-", item["nama_pt"])
+
+    print("Total PT:", pdd.get_pt_count()["data"]["jumlah"])
 ```
 
 Panggilan pertama akan membuka browser untuk menyelesaikan Turnstile (jika
@@ -58,8 +60,8 @@ client = api(auto_cookie=True)   # nama argumen lama tetap diterima
 client.search_dosen("budi")
 ```
 
-Perbedaan utama: error **di-raise** sebagai exception (bukan mengembalikan
-`None`).
+Nama method dipertahankan, tetapi bentuk respons/field dapat berbeda dari API
+lama. Error dilempar sebagai exception (bukan `None`).
 
 ### Tanpa browser (server / CI)
 
@@ -92,21 +94,25 @@ pdd.get_pt_count()
 Semua kegagalan melempar turunan `PDDIKTIError`:
 
 ```python
-from pddikti import Client, PDDIKTIError, NotFoundError, SessionExpiredError
+from pddikti import (
+    Client, PDDIKTIError, NotFoundError, UnsupportedError, SessionExpiredError,
+)
 
 try:
-    data = Client().search_prodi("informatika")
+    data = Client().get_dosen_teaching_history(dosen_id)
 except SessionExpiredError:
     ...
+except UnsupportedError as e:
+    print("Fitur tidak ada di situs baru:", e)
 except NotFoundError as e:
-    print("Endpoint/resource tidak ada:", e.endpoint)
+    print("Halaman/resource tidak ada:", e.endpoint)
 except PDDIKTIError as e:
     print(e.status_code, e.message)
 ```
 
 Hierarki: `PDDIKTIError` → `APIConnectionError`, `APITimeoutError`,
 `APIRateLimitError`, `APIResponseError` (→ `NotFoundError`), `ValidationError`,
-`AuthenticationError` (→ `SessionExpiredError`).
+`AuthenticationError` (→ `SessionExpiredError`), `UnsupportedError`.
 
 ---
 
@@ -115,53 +121,83 @@ Hierarki: `PDDIKTIError` → `APIConnectionError`, `APITimeoutError`,
 ```bash
 pddikti login                       # buat/segarkan sesi (membuka browser)
 pddikti info                        # lihat sesi, expiry, kuota
-pddikti get /api/pt/count           # GET path/URL apa pun
+pddikti get /api/session            # GET path JSON (escape hatch)
 pddikti search mhs budi             # search: all|mhs|dosen|pt|prodi
 ```
 
 Opsi umum: `--session-file PATH`, `--cf-clearance VALUE`, `login --headless`.
 
-Setelah `login`, CLI mencetak cookie + header siap tempel untuk **Postman/cURL**.
+`pddikti get` hanya untuk endpoint JSON (mis. `/api/session`); halaman data
+situs baru adalah HTML dan harus diakses lewat method Python.
 
 ---
 
-## Cakupan endpoint
+## Cakupan method
 
-Method mengikuti `pddiktipy` (paritas), ditambah beberapa penyesuaian ke API
-terbaru:
+Method mengikuti wrapper lama sebisa mungkin. Data diambil dari halaman
+server-rendered situs baru (RSC/React flight), bukan lagi JSON API.
+
+### Tersedia
 
 - **Pencarian**: `search_all`, `search_mahasiswa`, `search_dosen`, `search_pt`,
   `search_prodi`, `search_pt_filter`, `search_prodi_filter`
 - **Mahasiswa**: `get_detail_mhs`
-- **Dosen**: `get_dosen_profile`, `get_dosen_penelitian`, `get_dosen_pengabdian`,
-  `get_dosen_karya`, `get_dosen_paten`, `get_dosen_study_history`,
-  `get_dosen_teaching_history`
+- **Dosen**: `get_dosen_profile`, `get_dosen_penelitian`,
+  `get_dosen_pengabdian`, `get_dosen_karya`, `get_dosen_paten`,
+  `get_dosen_study_history`, `get_dosen_teaching_history`
 - **Perguruan tinggi**: `get_detail_pt`, `get_pt_current_semester`,
   `get_prodi_pt`, `get_logo_pt`, `get_rasio_pt`, `get_mahasiswa_pt`,
   `get_waktu_studi_pt`, `get_name_histories_pt`, `get_cost_range_pt`,
-  `get_graduation_rate_pt`, `get_jumlah_prodi_pt`, `get_jumlah_mahasiswa_pt`,
-  `get_jumlah_dosen_pt`, `get_sarpras_file_name_pt`, `get_sarpras_blob_pt`
+  `get_graduation_rate_pt`, `get_jumlah_prodi_pt`,
+  `get_jumlah_mahasiswa_pt`, `get_jumlah_dosen_pt`,
+  `get_sarpras_file_name_pt`, `get_sarpras_blob_pt`
 - **Program studi**: `get_detail_prodi`, `get_desc_prodi`,
   `get_name_histories_prodi`, `get_num_students_lecturers_prodi`,
-  `get_cost_range_prodi`, `get_daya_tampung_prodi`,
-  `get_rasio_dosen_mahasiswa_prodi`, `get_graduation_rate_prodi`,
-  `get_logo_prodi`, `get_homebase_prodi`, `get_penghitung_ratio_prodi`
-- **Agregat**: `get_dosen_count_active`, `get_mahasiswa_count_active`,
-  `get_prodi_count`, `get_pt_count`, `get_dosen_count`, `get_mahasiswa_count`
-- **Konten/lainnya**: `get_beranda`, `get_contributor`, `get_news`,
-  `get_announcements`, `get_publications`, `get_activities`,
-  `get_activity_detail`, `get_pt_locations`, `get_bidang_ilmu_prodi`
-- **Escape hatch**: `client.get(path, **params)`
+  `get_cost_range_prodi`, `get_rasio_dosen_mahasiswa_prodi`,
+  `get_graduation_rate_prodi`, `get_logo_prodi`, `get_homebase_prodi`,
+  `get_penghitung_ratio_prodi`
+- **Agregat**: `get_pt_count`
+- **Konten/lainnya**: `get_beranda` (parsial), `get_contributor`, `get_news`,
+  `get_announcements`, `get_publications`, `get_bidang_ilmu_prodi`,
+  `get_data_prodi_bidang_ilmu`
+- **Escape hatch**: `client.get(path, **params)` (JSON only)
 
-### Perubahan upstream yang sudah ditangani
+### Bentuk respons berubah
 
-- Detail **dosen** dan **mahasiswa** kini `POST` dengan body `{"id": ...}`
-  (bukan GET path).
-- Padding `=` pada ID **tidak** boleh di-URL-encode; paket ini mempertahankannya.
-- `/pencarian/enc/all` dan `/visualisasi/*` **sudah dihapus** upstream (404).
-  Method terkait tetap ada demi kompatibilitas tetapi akan `NotFoundError`.
-  Statistik kini ada di <https://data.kemdiktisaintek.go.id>.
-- `get_prodi_pt` saat ini mengembalikan `data: null` dari upstream.
+Karena situs baru tidak memakai JSON API, beberapa hasil tidak lagi identik
+dengan API lama:
+
+- `search_pt_filter` / `search_prodi_filter` memakai query situs baru
+  (`jenis`, `provinsi`, `akreditasi`, `status`, `nama`/`q`, `bidang`,
+  `page`, `size`) dan mengembalikan `{data, total, page, size}`.
+- `get_graduation_rate_pt` / `get_graduation_rate_prodi` diambil dari daftar
+  PT/prodi; hasil berisi `persentase_lulusan` (string persen).
+- `get_sarpras_file_name_pt` mengembalikan daftar fasilitas `{id, nama, url}`;
+  `get_sarpras_blob_pt` mengembalikan daftar gambar base64.
+- `get_logo_prodi(prodi_id)` sekarang memakai logo prodi
+  (`/media/logo?type=prodi&id=...`), bukan logo PT.
+- `get_num_students_lecturers_prodi` mengembalikan tabel `homebase`,
+  `dosen_penghitung_rasio`, dan `mahasiswa` per semester.
+- `get_beranda` mengembalikan `bidang_ilmu` + `publikasi`; total PT/prodi/
+  mahasiswa/dosen tidak lagi ditampilkan (`null`) dan statistik resmi ada di
+  <https://data.kemdiktisaintek.go.id>.
+- `get_pt_count` mengembalikan `{"jumlah": ...}`; `get_pt_current_semester`
+  mengembalikan `{"semester": "20261"}`.
+- ID entity bersifat **opaque** (ciphertext) dan bisa berbeda antar respons;
+  gunakan `id`/`href` dari respons yang sama.
+
+### Tidak tersedia (`UnsupportedError`)
+
+- `get_prodi_count`, `get_dosen_count`, `get_mahasiswa_count`
+- `get_dosen_count_active`, `get_mahasiswa_count_active`
+- Semua `get_data_*` visualisasi (kecuali `get_data_prodi_bidang_ilmu`)
+- `get_activities`, `get_activity_detail`
+- `get_pt_locations` (peta baru hanya agregat wilayah)
+- `get_daya_tampung_prodi`
+
+Situs baru juga tidak menampilkan total seluruh program studi; `get_prodi_count`
+sengaja di-`UnsupportedError` agar tidak mengembalikan angka yang menyesatkan
+(jumlah nama program studi unik per bidang berbeda dari total prodi).
 
 ---
 
@@ -170,9 +206,10 @@ terbaru:
 - Cookie sesi disimpan di `~/.cache/pddikti_session.json`
   (override dengan env `PDDIKTI_SESSION`).
 - Sesi **terikat IP**: login dan pemakaian harus dari mesin/egress yang sama.
-- Kuota ±600 request dengan TTL pendek; paket menyegarkan otomatis.
 - Login otomatis butuh browser **headed**; untuk server pakai
   `ManualCookieSession`.
+- Halaman data hanya terisi jika cookie sesi valid. Paket mendeteksi halaman
+  skeleton, menyegarkan sesi sekali, lalu mencoba lagi.
 - Paket ini **tidak resmi** dan tidak berafiliasi dengan PDDIKTI/Kemdiktisaintek.
   Gunakan secara wajar dan patuhi ketentuan layanan upstream.
 
@@ -187,3 +224,10 @@ ruff check src tests
 ```
 
 Contoh: `python3 examples/basic.py`.
+
+Struktur singkat:
+
+- `src/pddikti/flight.py` — decode RSC/React flight dari HTML Next.js.
+- `src/pddikti/site.py` — parser halaman (dosen, mhs, PT, prodi, konten).
+- `src/pddikti/client.py` — API publik yang mempertahankan nama method lama.
+- `src/pddikti/session.py` — login Turnstile + cache sesi.

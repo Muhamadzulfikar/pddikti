@@ -35,10 +35,10 @@ def cmd_login(args) -> int:
     print("Sesi disimpan di:", provider.store.path)
     print("Cookie :", session.cookie_header())
     print("Expiry :", _fmt_expiry(session), "| max_requests:", session.max_requests)
-    print("\nUntuk Postman, tambahkan header:")
+    print("\nUntuk request langsung ke situs, tambahkan header:")
     print(f"  Cookie: {session.cookie_header()}")
     print(f"  User-Agent: {session.user_agent}")
-    print("  Accept: application/json, text/plain, */*")
+    print("  Accept: text/html,application/xhtml+xml")
     print("  Origin: https://pddikti.kemdiktisaintek.go.id")
     print("  Referer: https://pddikti.kemdiktisaintek.go.id/")
     return 0
