@@ -176,40 +176,42 @@ class PlaywrightSession(BaseSessionProvider):
                 "or use ManualCookieSession."
             ) from exc
 
+        meta: dict = {}
         with sync_playwright() as pw:
             browser = self._launch(pw)
             try:
                 context = browser.new_context(locale="en-US")
                 page = context.new_page()
+
+                def on_response(response):
+                    if "/api/session" in response.url and response.request.method == "POST":
+                        try:
+                            payload = response.json().get("data", {}) or {}
+                            meta.update(payload)
+                        except Exception:
+                            pass
+
+                page.on("response", on_response)
                 page.goto(HOME_URL, wait_until="domcontentloaded", timeout=45000)
-                page.wait_for_timeout(3000)
 
-                box = page.locator('input[placeholder*="Kata kunci" i]')
-                if box.count() == 0:
-                    box = page.locator('input[type="text"]')
-                box = box.first
-                box.click()
-                box.fill(self.keyword)
-
-                meta = {}
-                try:
-                    with page.expect_response(
-                        lambda r: "/api/session" in r.url and r.request.method == "POST",
-                        timeout=self.timeout * 1000,
-                    ) as info:
-                        page.keyboard.press("Enter")
+                # The new site creates the session automatically once the
+                # Turnstile challenge is solved. Give it a moment, then submit
+                # a search to trigger the flow if it has not happened yet.
+                cookie = self._poll_cookie(context, timeout=10)
+                if not cookie:
                     try:
-                        meta = info.value.json().get("data", {}) or {}
-                    except Exception:
-                        meta = {}
-                except Exception:
-                    try:
+                        box = page.locator('input[placeholder*="Kata kunci" i]')
+                        if box.count() == 0:
+                            box = page.locator('input[type="text"]')
+                        box = box.first
+                        box.click()
+                        box.fill(self.keyword)
                         page.keyboard.press("Enter")
                     except Exception:
                         pass
+                    cookie = self._poll_cookie(context)
 
                 user_agent = page.evaluate("() => navigator.userAgent")
-                cookie = self._poll_cookie(context)
             finally:
                 browser.close()
 
@@ -233,8 +235,8 @@ class PlaywrightSession(BaseSessionProvider):
         self.store.save(session)
         return session
 
-    def _poll_cookie(self, context) -> Optional[str]:
-        deadline = time.time() + self.timeout
+    def _poll_cookie(self, context, timeout: Optional[int] = None) -> Optional[str]:
+        deadline = time.time() + (timeout if timeout is not None else self.timeout)
         while time.time() < deadline:
             for cookie in context.cookies():
                 if cookie["name"] == COOKIE_NAME and cookie["value"]:

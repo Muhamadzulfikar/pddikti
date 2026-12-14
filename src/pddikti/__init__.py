@@ -12,6 +12,7 @@ from .exceptions import (
     NotFoundError,
     PDDIKTIError,
     SessionExpiredError,
+    UnsupportedError,
     ValidationError,
 )
 from .session import (
@@ -23,7 +24,7 @@ from .session import (
     default_session_file,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def api(
@@ -67,6 +68,7 @@ __all__ = [
     "APIRateLimitError",
     "APIResponseError",
     "NotFoundError",
+    "UnsupportedError",
     "ValidationError",
     "AuthenticationError",
     "SessionExpiredError",

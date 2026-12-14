@@ -153,15 +153,22 @@ class Transport:
         json_body: Any = None,
         raw: bool = False,
         allow_refresh: bool = True,
+        accept: Optional[str] = None,
     ) -> Any:
         session = self.provider.get()
         url = self._url(path)
         params = clean_params(params)
-        response = self._send(method, url, self._headers(session), params, json_body)
+        headers = self._headers(session)
+        if accept:
+            headers["Accept"] = accept
+        response = self._send(method, url, headers, params, json_body)
 
         if allow_refresh and self._auth_failure(response):
             session = self.provider.refresh()
-            response = self._send(method, url, self._headers(session), params, json_body)
+            headers = self._headers(session)
+            if accept:
+                headers["Accept"] = accept
+            response = self._send(method, url, headers, params, json_body)
 
         self.provider.mark_used()
         self._raise_for_status(response, url)
@@ -178,6 +185,16 @@ class Transport:
 
     def get_raw(self, path: str, *, params: Optional[dict] = None) -> Tuple[bytes, str]:
         return self.request("GET", path, params=params, raw=True)
+
+    def get_text(self, path: str, *, params: Optional[dict] = None) -> str:
+        """GET an HTML/React flight page and decode it as text."""
+        content, content_type = self.request(
+            "GET", path, params=params, raw=True, accept="text/html"
+        )
+        encoding = "utf-8"
+        if "charset=" in content_type:
+            encoding = content_type.split("charset=", 1)[1].split(";", 1)[0].strip() or encoding
+        return content.decode(encoding, errors="replace")
 
     def get_image_base64(self, path: str, *, params: Optional[dict] = None) -> str:
         content, _ = self.get_raw(path, params=params)

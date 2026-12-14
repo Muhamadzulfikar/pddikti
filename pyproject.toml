@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pddikti"
-version = "0.1.0"
-description = "Unofficial Python client for the PDDIKTI public API with automatic Cloudflare Turnstile session handling"
+version = "0.2.0"
+description = "Unofficial Python client for the PDDIKTI website (SSR) with automatic Cloudflare Turnstile session handling"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
